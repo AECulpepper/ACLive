@@ -3567,6 +3567,9 @@ const fltNo = cs => { const m = String(cs || '').match(/^([A-Z]{3})(\d{1,4}[A-Z]
   return REGIONAL.has(m[1]) ? { no: '', airline: '', op: AIRLINE[m[1]][1], regional: true } : { no: AIRLINE[m[1]][0] + m[2], airline: AIRLINE[m[1]][1] }; };
 const fltT = (iso, tz) => iso ? new Intl.DateTimeFormat('en-GB', { timeZone: tz || 'America/Denver', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(Date.parse(iso)) : '—';
 const fltD = (iso, tz) => iso ? new Date(Date.parse(iso)).toLocaleDateString('en-GB', { timeZone: tz || 'America/Denver', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+// v0.22.8: "GMT−7" style offset of a zone at a moment ("GMT" for UTC, "GMT+5:30" for half hours)
+const gmtOff = (iso, tz) => { try { const v = new Intl.DateTimeFormat('en-US', { timeZone: tz || 'America/Denver', timeZoneName: 'shortOffset' }).formatToParts(Date.parse(iso)).find(x => x.type === 'timeZoneName')?.value || '';
+  return v.replace('-', '−'); } catch { return ''; } };
 const tzAbbr = (iso, tz) => { try { return new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'short' }).formatToParts(Date.parse(iso)).find(x => x.type === 'timeZoneName')?.value || ''; } catch { return ''; } };
 const fltHM = s => s == null ? '—' : `${Math.floor(s / 3600)} h ${String(Math.round(s % 3600 / 60)).padStart(2, '0')}`;
 const fltName = f => f.flight_no || f.callsign || 'Flight';
@@ -3684,9 +3687,9 @@ async function renderFlightsView() {
     tile('Airports', Object.keys(aps).length, topAp ? `${topAp[0]} most used (${topAp[1]})` : '—'),
     tile('Longest', longest ? fltRoute(longest) : '—', longest ? `${n0(Math.round(longest.summary?.mi || 0))} mi · ${fltHM(longest.summary?.air_s)}` : ''),
     tile('Highest', highest?.summary?.max_alt_ft ? `${n0(highest.summary.max_alt_ft)}<small>ft</small>` : '—', highest?.summary?.max_alt_ft ? `${n0(Math.round(highest.summary.max_alt_ft * M_PER_FT))} m · ${fltRoute(highest)}` : '')];
-  const stat = f => f.status === 'live' ? `<span class="pill">in the air · seen ${f.last_seen ? fmtAge(Date.now() - Date.parse(f.last_seen)) : '—'}</span>` : f.status === 'missed' ? '<span class="pill warn">not seen in the air</span>' : '<span class="pill">planned</span>';
+  const stat = f => f.status === 'live' ? `<span class="pill">in the air · seen ${f.last_seen ? fmtAge(Date.now() - Date.parse(f.last_seen)) : '—'}</span>` : f.status === 'missed' ? '<span class="pill warn">not seen in the air</span>' : f.waiting ? `<span class="pill warn" title="Seen ${fmtAge(Date.now() - Date.parse(f.waiting.t))} ago, ${f.waiting.mi_from_dep} mi from ${esc(f.dep?.iata || '')}">waiting · ${esc(f.callsign)} is flying another leg${f.waiting.near ? ` near ${esc(f.waiting.near)}` : ''}${f.waiting.alt_ft ? ` · ${n0(Math.round(f.waiting.alt_ft / 100) * 100)} ft` : ''}</span>` : '<span class="pill">planned</span>';
   const upRows = up.map(f => `<tr><td>${f.day ? fltD(f.day + 'T12:00:00Z', 'UTC') : ''}</td><td>${esc(f.callsign || '')}${f.flight_no ? ` <small>${esc(f.flight_no)}</small>` : ''}</td><td>${f.dep || f.arr ? esc(fltRoute(f)) : '<span class="muted">route when airborne</span>'}</td>
-    <td>${f.sched_dep ? fltT(f.sched_dep, f.summary?.dep_tz) : '<span class="muted">all day</span>'}</td><td>${stat(f)}</td>
+    <td>${f.sched_dep ? `${fltT(f.sched_dep, f.summary?.dep_tz)} <small class="muted">${gmtOff(f.sched_dep, f.summary?.dep_tz)}${f.dep?.iata ? ` · ${esc(f.dep.iata)} local` : ' · Mountain'}</small>` : '<span class="muted">all day</span>'}</td><td>${stat(f)}</td>
     <td class="l"><label class="flt-share"><input type="checkbox" data-fshare="${f.id}"${f.share ? ' checked' : ''}> Share live</label> <button type="button" data-fdel="${f.id}">Remove</button>${f.status === 'live' ? ` <a href="#f/${f.id}">Open</a>` : ''}</td></tr>`).join('');
   const trips = fltTrips(done);
   const rowOf = f => `<tr><td>${fltD(f.dep_t, f.summary?.dep_tz).replace(/ \d{4}$/, '')}</td><td>${esc(fltName(f))}</td><td><a href="#f/${f.id}">${esc(fltRoute(f))}</a></td><td>${esc(f.aircraft || '—')}${f.reg ? `<br><small class="muted">${esc(f.reg)}</small>` : ''}</td>
@@ -3700,7 +3703,7 @@ async function renderFlightsView() {
       <div class="day-btns"><label class="muted">Year <select id="fltYear">${[...years, 'all'].map(y => `<option value="${y}"${y === FLT.year ? ' selected' : ''}>${y === 'all' ? 'All years' : y}</option>`).join('')}</select></label>
       <button type="button" data-fui="upload" class="primary">Upload KML or CSV</button><button type="button" data-fui="manual">Add manually</button><button type="button" data-fui="plan">Add upcoming flight</button><button type="button" data-fui="test">Test a callsign</button><button type="button" id="fltCsv">CSV</button></div></div>
     <div id="fltForm"></div>
-    ${up.length ? `<section class="card day-sec"><div class="card-h"><h2>Upcoming and live</h2><span class="meta">followed with the open ADS-B feeds · Share live = shown on the front page while in the air</span></div><div class="card-b"><div class="table-wrap day-table flt-table"><table><thead><tr><th class="l">Day</th><th class="l">Callsign</th><th class="l">Route</th><th>Departs</th><th>Status</th><th></th></tr></thead><tbody>${upRows}</tbody></table></div></div></section>` : ''}
+    ${up.length ? `<section class="card day-sec"><div class="card-h"><h2>Upcoming and live</h2><span class="meta">followed with the open ADS-B feeds · Share live = shown on the front page while in the air</span></div><div class="card-b"><div class="table-wrap day-table flt-table"><table><thead><tr><th class="l">Day</th><th class="l">Callsign</th><th class="l">Route</th><th>Departs (local)</th><th>Status</th><th></th></tr></thead><tbody>${upRows}</tbody></table></div></div></section>` : ''}
     <section class="card day-sec"><div class="card-b"><div class="day-tiles">${tiles.join('')}</div></div></section>
     <section class="card day-sec"><div class="card-h"><h2>Map</h2><span class="meta">${done.length} flight${done.length === 1 ? '' : 's'} · click a line to open it</span></div><div class="card-b"><div id="fltMap" class="flt-map"></div></div></section>
     <section class="card day-sec"><div class="card-h"><h2>Flights</h2><span class="meta">newest first · connections within 24 h grouped as trips</span></div><div class="card-b">${done.length ? `<div class="table-wrap day-table flt-table"><table><thead><tr><th class="l">Date</th><th class="l">Flight</th><th class="l">Route</th><th class="l">Aircraft</th><th>Dep–Arr (local)</th><th>Time</th><th>Miles</th><th>Max alt ft</th><th>Source</th></tr></thead><tbody>${body}</tbody></table></div>` : '<p class="muted">No flights yet: upload a FlightAware KML or add one manually.</p>'}</div></section>`;
@@ -4683,7 +4686,7 @@ node[name][place~"^(neighbourhood|suburb|quarter|village|hamlet|locality|town)$"
    3. A complete result is stored (Worker + this browser). A partial one (live server busy) is shown, not stored, and
       retried every 5 min while the page is open. A suspiciously empty live answer counts as a failure. */
 const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
-const VERSION = 'v0.22.7';
+const VERSION = 'v0.22.9';
 let OSM = { id: null, at: 0, n: 0, data: null, busy: false, err: null, status: 'idle', next: 0, src: '' };
 function routeLine(pts) {             // track thinned to a vertex every ~80 m (keeps the 30-40 m corridor on the trail)
   const out = []; let last = null;
@@ -5189,6 +5192,9 @@ const etaLine = r => {
 const destWxTxt = w => w ? `${cOfF(w.temp_f)}°C · ${Math.round(w.temp_f)} °F · ${esc(w.desc.toLowerCase())}${w.pop ? ` ${w.pop}%` : ''} · ${dirName(w.wind_dir)} ${w.wind_mph} mph` : '—';
 const signalTxt = r => {
   const ph = r.last_phone ? Date.now() - Date.parse(r.last_phone) : null, ir = r.last_inreach ? Date.now() - Date.parse(r.last_inreach) : null;
+  if (r.status === 'live' && ph != null && ph > 15 * MIN && ir != null && ir < 15 * MIN)                       // v0.22.8
+    return `<b style="color:#ffcf7a">phone quiet since ${fmtTime(Date.parse(r.last_phone))}</b> · tracking on inReach only (${fmtAge(ir)}) · check OwnTracks`;
+  if (r.status === 'live' && ph != null && ph > 15 * MIN) return `<b style="color:#ffcf7a">no position since ${fmtTime(Date.parse(r.last_phone))}</b> · check OwnTracks${ir == null ? ' (inReach tracking is off)' : ''}`;
   return ph != null && ph < 5 * MIN ? `phone signal ✓ (${fmtAge(ph)})${ir != null ? ' · inReach backup on' : ''}`
     : ir != null && (ph == null || ir < ph) ? `no phone signal · inReach ${fmtAge(ir)}` : ph != null ? `last phone point ${fmtAge(ph)}` : 'waiting for the first position';
 };
@@ -5289,7 +5295,7 @@ async function refreshDrive() {
 function renderDriveView(r) {
   document.title = `${drvTitle(r)} · ACLive`;
   $('#drvTitle').textContent = drvTitle(r);
-  $('#drvSub').innerHTML = `${r.status === 'live' ? `<span class="pill">${r.moving ? 'live' : 'stopped'}</span> ` : ''}${fmtDate(Date.parse(r.start))} · started ${fmtTime(Date.parse(r.start))}${r.end ? ` · ended ${fmtTime(Date.parse(r.end))}${r.ended_by === 'arrived' ? ' (arrived)' : r.ended_by === 'quiet' ? ' (phone quiet 6 h)' : ''}` : ''} · ${r.mode === 'dest' && r.dest ? '🎯 to ' + esc(r.dest.label) : '🌀 freeform'}`;
+  $('#drvSub').innerHTML = `${r.status === 'live' ? `<span class="pill">${r.moving ? 'live' : 'stopped'}</span> ` : ''}${fmtDate(Date.parse(r.start))} · started ${fmtTime(Date.parse(r.start))}${r.end ? ` · ended ${fmtTime(Date.parse(r.end))}${r.ended_by === 'arrived' ? ' (arrived)' : r.ended_by === 'quiet' ? ' (no position for 6 h)' : ''}` : ''} · ${r.mode === 'dest' && r.dest ? '🎯 to ' + esc(r.dest.label) : '🌀 freeform'}`;
   const T = (k, v, a, f) => `<div class="card tile"><div class="label">${k}</div><div class="value">${v}</div>${a ? alt(a) : ''}<div class="foot">${f || ''}</div></div>`;
   const dst = r.mode === 'dest' && r.ahead;
   $('#drvTiles').innerHTML = `<div class="tile-row" style="--n:6">
@@ -5372,12 +5378,14 @@ function renderDriveOwner(r) {
   const box = $('#drvOwn');
   if (!isOwner() || CONFIG.dataSource === 'mock') { box.innerHTML = ''; return; }
   box.innerHTML = `<span class="btn-row">${r.status === 'live' ? '<button class="primary" id="drvEnd">End drive</button>' : ''}<button id="drvRename">Rename</button>
-    <button id="drvNot">This is an activity</button><button id="drvHide">Hide</button></span>`;
+    <button id="drvNot">This is an activity</button><button id="drvHide">Hide</button>${r.status !== 'live' ? '<button id="drvMerge" title="Join this drive and the next one into one trip">Merge with next drive</button>' : ''}</span>`;
   const done = () => { DRV.at = 0; refreshDrive(); };
   const e = $('#drvEnd'); if (e) e.onclick = async () => { if (confirm('End this drive now?')) { await ownerPost('/admin/drive/end', { id: r.id }); done(); } };
   $('#drvRename').onclick = async () => { const n = prompt('Drive name (blank = automatic):', r.name || ''); if (n === null) return; await ownerPost('/admin/drive/name', { id: r.id, name: n.trim() }); done(); };
   $('#drvNot').onclick = async () => { if (!confirm('Not a drive? It is removed from drives' + (r.ir_id ? ' and goes back to activities.' : '. Phone points stay stored but are not shown.'))) return;
     await ownerPost('/admin/drive/not', { id: r.id }); DRV.at = 0; location.hash = 'drives'; };
+  const mg = $('#drvMerge'); if (mg) mg.onclick = async () => { if (!confirm('Merge this drive with the next one? The next drive is hidden (not deleted) and its points become part of this one.')) return;   // v0.22.8
+    const x = await ownerPost('/admin/drive/merge', { id: r.id }); if (!x.ok) { alert(x.error || 'Not merged'); return; } done(); };
   $('#drvHide').onclick = async () => { if (!confirm('Hide this drive from the drives list?')) return; await ownerPost('/admin/drive/hide', { id: r.id }); DRV.at = 0; location.hash = 'drives'; };
 }
 // Activity page (owner): an inReach outing that averaged > 20 mph → "Looks like a drive — move it?"
